@@ -1,6 +1,6 @@
 [package]
 name = "featherlauncher"
-version = "0.1.12"
+version = "0.1.13"
 description = "Instala, atualiza e abre os aplicativos da suíte FeatherWorks"
 authors = ["FeatherWorks"]
 edition = "2021"

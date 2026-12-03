@@ -160,6 +160,11 @@ fn alterar_preferencias(mudar: impl FnOnce(&mut serde_json::Map<String, serde_js
     let _ = std::fs::write(caminho, serde_json::Value::Object(json).to_string());
 }
 
+/// A bandeja instala sozinha as versões novas? Desligado até a pessoa ligar em Configurações.
+fn atualiza_sozinho() -> bool {
+    json_preferencias()["atualizar_sozinho"] == true
+}
+
 fn guardar_preferencias(t: Tema, grade: bool) {
     let nome = Tema::TODOS.iter().find(|x| x.0 == t).map_or("automatico", |x| x.1);
     alterar_preferencias(|j| {
@@ -477,6 +482,7 @@ enum Msg {
     Tema(Tema),
     Grade(bool),
     IniciarComSistema(bool),
+    AtualizarSozinho(bool),
     VersaoExterna(usize, Option<String>),
     /// Remove as cópias além da primeira (o mesmo app pelo .deb, Snap e Flatpak).
     RemoverExtras(usize),
@@ -514,6 +520,7 @@ struct Launcher {
     /// Primeira abertura: pergunta se o launcher deve abrir junto com o computador.
     perguntar_inicio: bool,
     inicia_com_sistema: bool,
+    atualiza_sozinho: bool,
     erro_inicio: Option<String>,
     tema: Tema,
     grade: bool,
@@ -545,6 +552,7 @@ impl Launcher {
                 instalar::atualizar_inicio();
                 instalar::inicia_com_sistema()
             },
+            atualiza_sozinho: atualiza_sozinho(),
             erro_inicio: None,
             tema,
             grade,
@@ -946,6 +954,7 @@ impl Launcher {
                 valor("Versões de", format!("github.com/{}", releases::ORG)),
                 valor("Launcher", env!("CARGO_PKG_VERSION").into()),
                 toggler("Ícone na bandeja e aviso de atualizações ao ligar o computador", self.inicia_com_sistema).size(13).on_toggle(Msg::IniciarComSistema),
+                toggler("Atualizar sempre que houver versão nova (em segundo plano)", self.atualiza_sozinho).size(13).on_toggle(Msg::AtualizarSozinho),
             ]
             .spacing(12),
         );
@@ -1158,6 +1167,16 @@ impl App for Launcher {
                 self.inicia_com_sistema = instalar::inicia_com_sistema();
                 // A pena aparece já, sem esperar o próximo login.
                 if sim && self.erro_inicio.is_none() {
+                    bandeja::garantir();
+                }
+            }
+            Msg::AtualizarSozinho(sim) => {
+                self.atualiza_sozinho = sim;
+                alterar_preferencias(|j| {
+                    j.insert("atualizar_sozinho".into(), sim.into());
+                });
+                // Quem confere e instala é a pena na bandeja: liga já, sem esperar o próximo login.
+                if sim {
                     bandeja::garantir();
                 }
             }

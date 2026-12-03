@@ -1,6 +1,6 @@
 //! `featherlauncher --bandeja`: a pena na bandeja do sistema, como a do OneDrive. Fica
 //! aberta desde o login (ou desde que a janela fechou), confere as versões na entrada e
-//! a cada 6 horas, e avisa por notificação; o clique (ou "Abrir o launcher") abre a janela.
+//! a cada 6 horas, instala sozinha o que pode (se ligado) e avisa por notificação; o clique (ou "Abrir o launcher") abre a janela.
 
 /// shortcut: no Windows ainda não há ícone na bandeja (pede um laço de mensagens Win32);
 /// lá o login só confere uma vez, avisa e sai. Fazer com a crate `tray-icon` quando pesar.
@@ -151,6 +151,7 @@ mod linux {
             let mut avisado: Vec<String> = Vec::new();
             loop {
                 bandeja.update(|b| b.verificando = true).await;
+                aviso::atualizar_sozinho().await;
                 let pendentes = aviso::pendentes().await;
                 bandeja.update(|b| (b.verificando, b.pendentes) = (false, pendentes.clone())).await;
                 if pendentes != avisado {

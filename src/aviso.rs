@@ -5,12 +5,39 @@ use crate::releases::{self, mais_nova, APPS};
 use crate::tarefas::no_tokio;
 use pelicano::futures::executor::block_on;
 use pelicano::futures::future::join_all;
+use pelicano::futures::StreamExt;
 use std::process::Command;
 
 /// Confere uma vez, avisa se houver o que atualizar e sai.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn verificar() {
-    avisar(&block_on(no_tokio(pendentes())));
+    avisar(&block_on(no_tokio(async {
+        atualizar_sozinho().await;
+        pendentes().await
+    })));
+}
+
+/// Se a pessoa deixou ligado, baixa e instala as versões novas dos apps que o próprio launcher
+/// instalou, um por vez, sem aviso: o aviso é só do que sobrar. As cópias de fora (.deb, Snap)
+/// ficam no aviso: pedem senha, e senha não se pede em segundo plano.
+pub async fn atualizar_sozinho() {
+    if !crate::atualiza_sozinho() {
+        return;
+    }
+    let registro = instalar::instalados();
+    for app in APPS.iter() {
+        let Some(instalada) = registro.get(app.id) else { continue };
+        if instalar::copias(app).first() != Some(&instalar::Origem::Launcher) {
+            continue;
+        }
+        let Ok(Some(rel)) = releases::ultima(app.id).await else { continue };
+        if rel.pacote.is_none() || !mais_nova(&rel.versao, instalada) {
+            continue;
+        }
+        // Falhou (rede, SHA256): fica como pendente e vira aviso; tenta de novo na próxima conferência.
+        let mut eventos = Box::pin(instalar::baixar_e_instalar(app, rel));
+        while eventos.next().await.is_some() {}
+    }
 }
 
 /// Notifica `pendentes` (nada se vazio); o clique em "Abrir o launcher" abre a janela.

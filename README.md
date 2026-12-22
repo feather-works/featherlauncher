@@ -32,6 +32,7 @@
 - Pauses and resumes downloads; "Atualizar tudo" (update all) in one go.
 - Queries GitHub with a cache (ETag) and, if the API quota runs out, through the releases feed.
 - No account, no login, no telemetry.
+- *Enviar opinião* (the speech bubble in the title bar) opens a draft (email or GitHub issue) with your text, the launcher version and the system; you review it and press send. It asks once on its own, on the tenth launch.
 
 ## Build
 

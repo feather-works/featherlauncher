@@ -6,6 +6,7 @@ mod bandeja;
 mod cantos;
 mod consumo;
 mod instalar;
+mod opiniao;
 mod releases;
 mod tarefas;
 
@@ -33,6 +34,10 @@ const COL_DATA: f32 = 170.0;
 const COL_ACOES: f32 = 230.0;
 /// O botão principal da linha; com o "⋯" ao lado fecha a coluna de ações.
 const LARGURA_BOTAO: f32 = COL_ACOES - 8.0 - 36.0;
+/// Abaixo desta largura a faixa encurta e a lista perde a coluna da data: o nome do app vem primeiro.
+const LARGURA_MEDIA: f32 = 1200.0;
+/// Abaixo desta, o estado sai da coluna dele e vai para baixo do nome.
+const LARGURA_ESTREITA: f32 = 1060.0;
 const LARANJA: &str = "#b45309";
 const VERDE: &str = "#287846";
 const AZUL: &str = "#1a56b8";
@@ -65,7 +70,14 @@ fn main() -> Result<(), Error> {
         icon: icone_da_janela(),
         ..Default::default()
     };
-    run(settings, move || Launcher::novo(tema, grade, perguntou_inicio))
+    run(settings, move || {
+        let (mut l, tarefas) = Launcher::novo(tema, grade, perguntou_inicio);
+        // A pergunta do início vem primeiro (e a captura não espera resposta): essa abertura não conta.
+        if !l.perguntar_inicio && std::env::var_os("FEATHERLAUNCHER_CAPTURAR").is_none() {
+            l.contar_abertura();
+        }
+        (l, tarefas)
+    })
 }
 
 /// A pena na barra de tarefas (Windows e X11; no Wayland o ícone vem do .desktop).
@@ -294,6 +306,7 @@ const ICONE_BUSCA: &str = r#"<circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6
 const ICONE_CADEADO: &str = r#"<path d="M5 13a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM11 16a1 1 0 1 0 2 0 1 1 0 0 0-2 0M8 11V7a4 4 0 1 1 8 0v4"/>"#;
 const ICONE_RELOGIO: &str = r#"<path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0M12 7v5l3 3"/>"#;
 const ICONE_PACOTE: &str = r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3M12 12l8-4.5M12 12v9M12 12L4 7.5"/>"#;
+const ICONE_OPINIAO: &str = r#"<path d="M3 20l1.3-3.9a9 8 0 1 1 3.4 2.9zM12 12v.01M8 12v.01M16 12v.01"/>"#;
 const ICONE_GITHUB: &str = r#"<path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>"#;
 /// Desenhado cheio (não traço), como o ▶ do botão Abrir.
 const ICONE_PLAY: &str = r#"<path d="M7 4v16l13-8z"/>"#;
@@ -479,6 +492,7 @@ enum Msg {
     Desinstalado(usize, Result<(), String>),
     Esc,
     Configuracoes,
+    Opiniao(opiniao::Msg),
     Tema(Tema),
     Grade(bool),
     IniciarComSistema(bool),
@@ -517,6 +531,8 @@ struct Launcher {
     cursor: Cell<Point>,
     confirmar: Option<usize>,
     configuracoes: bool,
+    /// A janela "Como está sendo usar" aberta.
+    opiniao: Option<opiniao::Opiniao>,
     /// Primeira abertura: pergunta se o launcher deve abrir junto com o computador.
     perguntar_inicio: bool,
     inicia_com_sistema: bool,
@@ -546,6 +562,7 @@ impl Launcher {
             cursor: Cell::new(Point::ORIGIN),
             confirmar: None,
             configuracoes: false,
+            opiniao: None,
             // A captura de tela não espera resposta de ninguém; no macOS ainda não há como abrir junto.
             perguntar_inicio: !perguntou_inicio && !cfg!(target_os = "macos") && std::env::var_os("FEATHERLAUNCHER_CAPTURAR").is_none(),
             inicia_com_sistema: {
@@ -576,6 +593,17 @@ impl Launcher {
             tarefas.push(Task::perform(no_tokio(async { tokio::time::sleep(std::time::Duration::from_secs(4)).await }), |_| Msg::Capturar));
         }
         (l, Task::batch(tarefas))
+    }
+
+    /// Na décima abertura, uma vez só, o launcher pergunta como está sendo usar.
+    fn contar_abertura(&mut self) {
+        let mut n = json_preferencias()["aberturas"].as_u64().unwrap_or(0) as u32;
+        if opiniao::ao_abrir(&mut n) {
+            self.opiniao = Some(Default::default());
+        }
+        alterar_preferencias(|j| {
+            j.insert("aberturas".into(), n.into());
+        });
     }
 
     fn verificar(&mut self) -> Task<Msg> {
@@ -664,6 +692,7 @@ impl Launcher {
             text("Launcher").size(15).color(mudo()),
             horizontal_space(),
             self.botao_launcher(),
+            tooltip(button(traco(ICONE_OPINIAO, 18.0, texto())).on_press(Msg::Opiniao(opiniao::Msg::Abrir)).padding(7.0).style(controle(false)), "Enviar opinião…", TooltipPosition::Bottom),
             tooltip(button(traco(ICONE_CONFIG, 18.0, texto())).on_press(Msg::Configuracoes).padding(7.0).style(controle(false)), "Configurações", TooltipPosition::Bottom),
         ]
         .spacing(10)
@@ -700,11 +729,12 @@ impl Launcher {
             button(row![text(rotulo).size(13), contagem].spacing(8).align(Align::Center)).on_press(Msg::Filtrar(f)).padding([7u16, 14]).style(pilula(self.filtro == f))
         };
         let modo = |icone, grade: bool, dica: &'static str| tooltip(button(traco(icone, 16.0, texto())).on_press(Msg::Grade(grade)).padding([6u16, 8]).style(pilula(self.grade == grade)), dica, TooltipPosition::Bottom);
+        let media = self.tamanho.width < LARGURA_MEDIA;
         let busca = container(
             row![traco(ICONE_BUSCA, 15.0, mudo()), text_input("Buscar aplicativo…", &self.busca).on_input(Msg::Buscar).size(13).padding(0.0).style(|_, _| Style::default().text_color(texto()))].spacing(8).align(Align::Center),
         )
         .padding([0u16, 12])
-        .width(240.0)
+        .width(if media { Length::FILL } else { Length::Fixed(240.0) })
         .height(34.0)
         .align_y(Align::Center)
         .style(caixa(painel().alpha(0.6), 8.0, Some(borda())));
@@ -714,11 +744,15 @@ impl Launcher {
             aba("Instalados", Filtro::Instalados),
             aba("Atualizações", Filtro::Atualizacoes),
             aba("Não instalados", Filtro::NaoInstalados),
-            horizontal_space(),
-            row![modo(ICONE_LISTA, false, "Lista"), modo(ICONE_GRADE, true, "Grade")].spacing(2).padding(Padding { right: 8.0, ..Padding::ZERO }),
-            busca,
-            button(row![traco(ICONE_REFRESH, 15.0, texto()), text("Verificar").size(13).font(Font::SEMIBOLD)].spacing(6).align(Align::Center)).on_press(Msg::Verificar).padding([8u16, 14]).style(pilula(false)),
         ]
+        .push_maybe((!media).then(horizontal_space))
+        .push(row![modo(ICONE_LISTA, false, "Lista"), modo(ICONE_GRADE, true, "Grade")].spacing(2).padding(Padding { right: if media { 0.0 } else { 8.0 }, ..Padding::ZERO }))
+        .push(busca)
+        .push(tooltip(
+            button(row![traco(ICONE_REFRESH, 15.0, texto())].push_maybe((!media).then(|| text("Verificar").size(13).font(Font::SEMIBOLD))).spacing(6).align(Align::Center)).on_press(Msg::Verificar).padding([8u16, if media { 9 } else { 14 }]).style(pilula(false)),
+            "Verificar se há versões novas",
+            TooltipPosition::Bottom,
+        ))
         .push_maybe((atualizaveis > 0).then(|| button(text(format!("Atualizar tudo ({atualizaveis})")).size(13).font(Font::SEMIBOLD)).on_press(Msg::AtualizarTudo).padding([8u16, 14]).style(destaque)))
         .spacing(8)
         .align(Align::Center)
@@ -746,13 +780,10 @@ impl Launcher {
             container(vazio()).width(Length::FILL).style(cartao).into()
         } else {
             let cab = |s: &'static str| text(s).size(11).font(Font::BOLD).color(mudo());
-            let cabecalho = row![
-                cab("APLICATIVO").width(Length::FILL),
-                cab("VERSÃO").width(COL_VERSAO),
-                cab("ESTADO").width(COL_ESTADO),
-                cab("ÚLTIMA ATUALIZAÇÃO").width(COL_DATA),
-                container(cab("AÇÕES")).width(COL_ACOES).align_x(Align::End),
-            ]
+            let cabecalho = row![cab("APLICATIVO").width(Length::FILL), cab("VERSÃO").width(COL_VERSAO)]
+                .push_maybe((self.tamanho.width >= LARGURA_ESTREITA).then(|| cab("ESTADO").width(COL_ESTADO)))
+                .push_maybe((self.tamanho.width >= LARGURA_MEDIA).then(|| cab("ÚLTIMA ATUALIZAÇÃO").width(COL_DATA)))
+                .push(container(cab("AÇÕES")).width(COL_ACOES).align_x(Align::End))
             .spacing(16)
             .padding([12u16, 20]);
             let lista = visiveis.iter().fold(column![cabecalho], |c, &i| c.push(linha_fina(borda_suave())).push(self.linha(i)));
@@ -763,13 +794,12 @@ impl Launcher {
 
     fn linha(&self, i: usize) -> Element<'_, Msg> {
         let (nome, col_versao) = self.partes(i);
-        row![
-            row![pena(APPS[i].cor, 48.0, self.linhas[i].em_breve()), nome].spacing(16).align(Align::Center).width(Length::FILL),
-            col_versao.width(COL_VERSAO),
-            container(self.estado(i)).width(COL_ESTADO),
-            container(self.data(i)).width(COL_DATA),
-            container(self.acoes(i)).width(COL_ACOES).align_x(Align::End),
-        ]
+        let estreita = self.tamanho.width < LARGURA_ESTREITA;
+        let nome = nome.push_maybe(estreita.then(|| self.estado(i)));
+        row![row![pena(APPS[i].cor, 48.0, self.linhas[i].em_breve()), nome].spacing(16).align(Align::Center).width(Length::FILL), col_versao.width(COL_VERSAO)]
+            .push_maybe((!estreita).then(|| container(self.estado(i)).width(COL_ESTADO)))
+            .push_maybe((self.tamanho.width >= LARGURA_MEDIA).then(|| container(self.data(i)).width(COL_DATA)))
+            .push(container(self.acoes(i)).width(COL_ACOES).align_x(Align::End))
         .spacing(16)
         .padding([14u16, 20])
         .align(Align::Center)
@@ -958,7 +988,7 @@ impl Launcher {
             ]
             .spacing(12),
         );
-        modal(dialogo)
+        modal(dialogo, Some(Msg::Esc))
     }
 
     fn pergunta_inicio(&self) -> Element<'_, Msg> {
@@ -975,7 +1005,7 @@ impl Launcher {
             ]
             .spacing(14),
         );
-        modal(dialogo)
+        modal(dialogo, Some(Msg::Esc))
     }
 
     /// O que dizer no rodapé: o fechar bloqueado, a cota do GitHub estourada ou "Verificando…".
@@ -1146,9 +1176,27 @@ impl App for Launcher {
             }
             Msg::Esc if self.perguntar_inicio => return self.update(Msg::IniciarComSistema(false)),
             Msg::Esc => {
+                self.opiniao = None;
                 self.menu = None;
                 self.confirmar = None;
                 self.configuracoes = false;
+            }
+            Msg::Opiniao(opiniao::Msg::Abrir) => self.opiniao = Some(Default::default()),
+            Msg::Opiniao(m) => {
+                let Some(o) = &mut self.opiniao else { return Task::none() };
+                match o.atualizar(m) {
+                    opiniao::Acao::Nada => {}
+                    // A janela fica aberta: sem programa de e-mail o sistema não avisa, e o texto ainda dá para copiar.
+                    opiniao::Acao::Abrir(url) => o.recado = Some(match instalar::abrir_externo(url.as_ref()) {
+                        Ok(()) => "Rascunho aberto. Se nada apareceu, use “Copiar texto”.".into(),
+                        Err(e) => format!("O rascunho {e}. Use “Copiar texto”."),
+                    }),
+                    opiniao::Acao::Copiar(t) => {
+                        o.recado = Some(format!("Texto copiado. O endereço é {}.", opiniao::CONTATO));
+                        return Task::write_clipboard(t);
+                    }
+                    opiniao::Acao::Fechar => self.opiniao = None,
+                }
             }
             Msg::Configuracoes => self.configuracoes = !self.configuracoes,
             Msg::Tema(t) => {
@@ -1292,6 +1340,8 @@ impl App for Launcher {
         let mut camadas = stack![fundo, veu, corpo, self.alcas()];
         if self.perguntar_inicio {
             camadas = camadas.push(self.pergunta_inicio());
+        } else if let Some(o) = &self.opiniao {
+            camadas = camadas.push(o.view());
         } else if self.configuracoes {
             camadas = camadas.push(self.configuracoes());
         } else if let Some((i, onde)) = self.menu {
@@ -1302,13 +1352,17 @@ impl App for Launcher {
     }
 }
 
-/// Um diálogo no meio da janela; o véu escurece o resto e, clicado, fecha (`Msg::Esc`).
-fn modal<'a>(dialogo: Container<'a, Msg>) -> Element<'a, Msg> {
+/// Um diálogo no meio da janela; o véu escurece o resto e, clicado, manda `fora` (`Msg::Esc` fecha).
+fn modal<'a>(dialogo: Container<'a, Msg>, fora: Option<Msg>) -> Element<'a, Msg> {
     let dialogo = dialogo
         .padding(20.0)
         .width(460.0)
         .style(|_| Style::default().background(painel()).border(Border::rounded(12.0).color(borda(), 1.0)).shadow(Shadow { color: Color::BLACK.alpha(0.4), offset: Point::new(0.0, 10.0), blur: 32.0 }).text_color(texto()));
-    let veu = mouse_area(container(Space::new(Length::FILL, Length::FILL)).width(Length::FILL).height(Length::FILL).style(caixa(Color::BLACK.alpha(if escuro() { 0.6 } else { 0.45 }), RAIO_JANELA, None))).on_press(Msg::Esc);
+    let veu = mouse_area(container(Space::new(Length::FILL, Length::FILL)).width(Length::FILL).height(Length::FILL).style(caixa(Color::BLACK.alpha(if escuro() { 0.6 } else { 0.45 }), RAIO_JANELA, None)));
+    let veu = match fora {
+        Some(m) => veu.on_press(m),
+        None => veu,
+    };
     stack![veu, container(opaque(dialogo)).width(Length::FILL).height(Length::FILL).center()].into()
 }
 
@@ -1338,6 +1392,50 @@ mod testes {
         assert!(svg.contains("#7048b8") && !svg.contains("#287846") && !svg.contains("#72aa86"));
     }
 
+    /// Tempos da tela: `cargo test --release medir_tempos -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn medir_tempos() {
+        let mediana = |rotulo: &str, f: &mut dyn FnMut()| {
+            let mut v: Vec<f64> = (0..15).map(|_| { let i = std::time::Instant::now(); f(); i.elapsed().as_secs_f64() * 1e3 }).collect();
+            v.sort_by(f64::total_cmp);
+            println!("{rotulo}: {:.2} ms", v[7]);
+        };
+        mediana("Launcher::novo", &mut || { let _ = Launcher::novo(Tema::Escuro, false, true); });
+        mediana("  decodificar a foto", &mut || { ::image::load_from_memory(include_bytes!("../assets/fundo.jpg")).unwrap().to_rgba8(); });
+        mediana("  registro + cópias", &mut || { instalar::instalados(); APPS.iter().for_each(|a| { instalar::copias(a); }); });
+        mediana("sistema_escuro", &mut || { sistema_escuro(); });
+        let (mut l, _) = Launcher::novo(Tema::Escuro, false, true);
+        // O que a janela faz a cada segundo: monta, compara com o quadro anterior e só redesenha o rodapé.
+        let (mut r, st) = (Renderer::new(), States::default());
+        let mut n = 0;
+        mediana("quadro do relógio (sem pintar)", &mut || {
+            n += 1;
+            l.recursos = format!("RAM {n} MB");
+            let (tela, tema) = (l.view(), l.theme());
+            r.begin(TAMANHO_INICIAL, 1.0, tema.background);
+            let no = layout(&tela, TAMANHO_INICIAL, &mut r, &st, &tema);
+            r.record();
+            draw(&tela, &no, &mut r, &st, &tema, None, false);
+            if let Changes::Regions(rs) = r.changes() {
+                assert!(rs.iter().all(|x| x.y > TAMANHO_INICIAL.height - 90.0), "{rs:?}");
+            }
+        });
+        mediana("amostrar", &mut || { let _ = l.update(Msg::Amostrar); });
+        if let Some(d) = std::env::var_os("FEATHERLAUNCHER_TELAS") {
+            let release = |v: &str| Release { versao: v.into(), data: "18/12/2026".into(), pacote: Some(releases::Arquivo { nome: "x".into(), url: String::new(), tamanho: 30_000_000 }), arquivos: Vec::new() };
+            for (i, linha) in l.linhas.iter_mut().enumerate() {
+                linha.instalada = (i != 1).then(|| "0.1.0".into());
+                linha.consulta = Consulta::Pronta(Some(release(if i % 3 == 0 { "0.2.0" } else { "0.1.0" })));
+            }
+            for (nome, tam, op) in [("minima", TAMANHO_MINIMO, false), ("media", Size::new(1100.0, 700.0), false), ("inicial", TAMANHO_INICIAL, false), ("opiniao", TAMANHO_MINIMO, true)] {
+                l.tamanho = tam;
+                l.opiniao = op.then(Default::default);
+                std::fs::write(std::path::Path::new(&d).join(format!("{nome}.png")), capture(&l.view(), tam, 1.0, &l.theme(), &mut Renderer::new(), None)).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn texto_sobre_contrasta() {
         assert_eq!(texto_sobre(Color::WHITE), Color::BLACK);
@@ -1357,6 +1455,11 @@ mod testes {
                 let png = capture(&l.view(), TAMANHO_INICIAL, 1.0, &l.theme(), &mut Renderer::new(), None);
                 assert!(png.len() > 10_000);
             }
+            l.configuracoes = true;
+            l.opiniao = Some(Default::default());
+            assert!(capture(&l.view(), TAMANHO_MINIMO, 1.0, &l.theme(), &mut Renderer::new(), None).len() > 10_000);
+            let _ = l.update(Msg::Esc);
+            assert!(l.opiniao.is_none());
             l.configuracoes = true;
             assert!(capture(&l.view(), TAMANHO_MINIMO, 1.0, &l.theme(), &mut Renderer::new(), None).len() > 10_000);
         }

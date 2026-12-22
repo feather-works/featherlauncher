@@ -320,10 +320,23 @@ pub fn mostrar_pasta(app: &App) -> Result<(), String> {
     abrir_externo(exe.parent().unwrap_or(&exe).as_os_str())
 }
 
-/// Página ou pasta no programa padrão do sistema (navegador, gerenciador de arquivos).
+/// Página, e-mail (mailto) ou pasta no programa padrão do sistema.
+#[cfg(not(windows))]
 pub fn abrir_externo(alvo: &std::ffi::OsStr) -> Result<(), String> {
-    let abridor = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let abridor = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     Command::new(abridor).arg(alvo).spawn().map(|_| ()).map_err(|e| format!("não abriu: {e}"))
+}
+
+/// Pela API do Windows, que recebe o endereço inteiro e diz se falhou; o `explorer` tem sintaxe própria (vírgulas, `/opção`) e não avisa.
+#[cfg(windows)]
+pub fn abrir_externo(alvo: &std::ffi::OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let alvo: Vec<u16> = alvo.encode_wide().chain([0]).collect();
+    // SAFETY: texto terminado em zero; os outros ponteiros podem ser nulos. O winit já iniciou o COM nesta thread.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), alvo.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    // Até 32 é erro (documentação do ShellExecuteW).
+    if r as isize > 32 { Ok(()) } else { Err(format!("não abriu: {}", std::io::Error::last_os_error())) }
 }
 
 /// O app veio de um pacote do sistema (.deb/.rpm): desinstalar pede a senha de administrador.
@@ -754,6 +767,7 @@ pub fn iniciar_com_sistema(_sim: bool) -> Result<(), String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::releases::APPS;
 
     #[test]
     fn le_a_versao_do_snap_e_do_flatpak() {
@@ -763,8 +777,8 @@ mod testes {
         let flatpak = "io.github.feather_works.FeatherPDF\t0.1.4\nio.github.feather_works.FeatherSheet\t0.2.8";
         assert_eq!(versao_flatpak(flatpak, "io.github.feather_works.FeatherSheet").as_deref(), Some("0.2.8"));
         assert_eq!(versao_flatpak(flatpak, "io.github.feather_works.FeatherNotes"), None);
-        assert_eq!(nome_snap(&crate::releases::APPS[6]), "feather-notes");
-        assert_eq!(id_flatpak(&crate::releases::APPS[0]), "io.github.feather_works.FeatherSheet");
+        assert_eq!(nome_snap(APPS.iter().find(|a| a.id == "feathernotes").unwrap()), "feather-notes");
+        assert_eq!(id_flatpak(&APPS[0]), "io.github.feather_works.FeatherSheet");
     }
 
     #[test]

@@ -169,7 +169,15 @@ fn alterar_preferencias(mudar: impl FnOnce(&mut serde_json::Map<String, serde_js
     };
     mudar(&mut json);
     let _ = std::fs::create_dir_all(caminho.parent().unwrap());
-    let _ = std::fs::write(caminho, serde_json::Value::Object(json).to_string());
+    // Ao lado e renomeado: faltar energia no meio não apaga as preferências. O pid separa a janela da bandeja.
+    let parcial = caminho.with_extension(format!("{}.parcial", std::process::id()));
+    let gravou = std::fs::File::create(&parcial).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, serde_json::Value::Object(json).to_string().as_bytes())?;
+        f.sync_all()
+    });
+    if gravou.and_then(|()| std::fs::rename(&parcial, &caminho)).is_err() {
+        let _ = std::fs::remove_file(&parcial);
+    }
 }
 
 /// A bandeja instala sozinha as versões novas? Desligado até a pessoa ligar em Configurações.

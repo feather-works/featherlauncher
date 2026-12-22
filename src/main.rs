@@ -1188,6 +1188,7 @@ impl App for Launcher {
                     opiniao::Acao::Nada => {}
                     // A janela fica aberta: sem programa de e-mail o sistema não avisa, e o texto ainda dá para copiar.
                     opiniao::Acao::Abrir(url) => o.recado = Some(match instalar::abrir_externo(url.as_ref()) {
+                        Ok(()) if o.nao_coube() => "O texto não coube inteiro no rascunho. Use “Copiar texto” e cole no lugar.".into(),
                         Ok(()) => "Rascunho aberto. Se nada apareceu, use “Copiar texto”.".into(),
                         Err(e) => format!("O rascunho {e}. Use “Copiar texto”."),
                     }),

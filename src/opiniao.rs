@@ -68,16 +68,11 @@ impl Opiniao {
             Msg::Abrir => {}
             Msg::Tipo(tipo) => self.tipo = tipo,
             Msg::Nota(n) => self.nota = if self.nota == Some(n) { None } else { Some(n) },
-            Msg::Editou => {
-                let texto = self.texto.text();
-                let cabe = caber(&texto);
-                if cabe.len() < texto.len() {
-                    self.texto.set_text(cabe);
-                }
-            }
-            Msg::Email => return Acao::Abrir(format!("mailto:{CONTATO}?subject={}&body={}", codificar(&self.titulo()), codificar(&self.corpo()))),
-            Msg::GitHub => return Acao::Abrir(format!("https://github.com/feather-works/{REPOSITORIO}/issues/new?template=opiniao.yml&title={}&relato={}", codificar(&self.titulo()), codificar(&self.corpo()))),
-            Msg::Copiar => return Acao::Copiar(format!("{}\n\n{}", self.titulo(), self.corpo())),
+            // Só para redesenhar: a caixa nunca é cortada, para não perder o que a pessoa escreveu.
+            Msg::Editou => {}
+            Msg::Email => return Acao::Abrir(format!("mailto:{CONTATO}?subject={}&body={}", codificar(&self.titulo()), codificar(&self.corpo(caber(self.texto.text().trim()))))),
+            Msg::GitHub => return Acao::Abrir(format!("https://github.com/feather-works/{REPOSITORIO}/issues/new?template=opiniao.yml&title={}&relato={}", codificar(&self.titulo()), codificar(&self.corpo(caber(self.texto.text().trim()))))),
+            Msg::Copiar => return Acao::Copiar(format!("{}\n\n{}", self.titulo(), self.corpo(self.texto.text().trim()))),
             Msg::Fechar => return Acao::Fechar,
         }
         Acao::Nada
@@ -96,8 +91,14 @@ impl Opiniao {
         }
     }
 
-    fn corpo(&self) -> String {
-        format!("{}\n\n--\n{APP} {} · {} {}", self.texto.text().trim(), env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
+    /// O texto inteiro não cabe no endereço: o rascunho vai cortado e o app avisa.
+    pub fn nao_coube(&self) -> bool {
+        let texto = self.texto.text();
+        caber(texto.trim()).len() < texto.trim().len()
+    }
+
+    fn corpo(&self, relato: &str) -> String {
+        format!("{relato}\n\n--\n{APP} {} · {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
     }
 
     pub fn view(&self) -> Element<'_, crate::Msg> {
@@ -178,12 +179,25 @@ mod testes {
         assert!(url.starts_with("https://github.com/feather-works/featherlauncher/issues/new?template=opiniao.yml&title="), "{url}");
     }
 
+    /// Cortar na caixa levava o cursor ao começo: passado o limite, cada letra entrava lá e apagava uma do fim.
     #[test]
-    fn texto_longo_e_cortado_para_caber() {
-        let mut o = com(&"ção ".repeat(2000));
-        o.atualizar(Msg::Editou);
-        let Acao::Abrir(url) = o.atualizar(Msg::GitHub) else { panic!() };
-        assert!(url.len() < 2000, "{}", url.len());
+    fn texto_longo_fica_inteiro_na_caixa_e_so_o_rascunho_e_cortado() {
+        let longo = "ção ".repeat(2000);
+        let mut o = com(&longo);
+        capture::<crate::Msg>(&text_editor(&o.texto).into(), Size::new(400.0, 200.0), 1.0, &Theme::dark(), &mut Renderer::new(), None);
+        o.texto.set_cursor(usize::MAX, usize::MAX);
+        for letra in ["x", "y", "z"] {
+            o.texto.insert(letra);
+            o.atualizar(Msg::Editou);
+        }
+        assert!(o.texto.text() == format!("{longo}xyz"));
+        for m in [Msg::GitHub, Msg::Email] {
+            let Acao::Abrir(url) = o.atualizar(m) else { panic!() };
+            assert!(url.len() < 2000, "{}", url.len());
+        }
+        let Acao::Copiar(t) = o.atualizar(Msg::Copiar) else { panic!() };
+        assert!(t.contains("xyz\n\n--\n"));
+        assert!(o.nao_coube() && !com("curto").nao_coube());
     }
 
     #[test]

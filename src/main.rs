@@ -770,11 +770,11 @@ impl Launcher {
     }
 
     fn conteudo(&self) -> Element<'_, Msg> {
-        let busca = self.busca.to_lowercase();
+        let busca = sem_acento(self.busca.trim());
         let visiveis: Vec<usize> = (0..APPS.len())
             .filter(|&i| {
                 let app = &APPS[i];
-                self.passa(i, self.filtro) && (app.nome().to_lowercase().contains(&busca) || app.descricao.to_lowercase().contains(&busca) || app.etiquetas.iter().any(|e| e.to_lowercase().contains(&busca)))
+                self.passa(i, self.filtro) && (sem_acento(&app.nome()).contains(&busca) || sem_acento(app.descricao).contains(&busca) || app.etiquetas.iter().any(|e| sem_acento(e).contains(&busca)))
             })
             .collect();
         let vazio = || container(text("Nenhum aplicativo neste filtro.").size(13).color(mudo())).padding(22.0);
@@ -1391,9 +1391,30 @@ fn megas(bytes: u64) -> String {
     format!("{:.0} MB", bytes as f64 / 1_000_000.0)
 }
 
+/// Minúsculas e sem acento, para a busca achar "apresentações" escrito "apresentacoes".
+fn sem_acento(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'ê' => 'e',
+            'í' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' | 'ü' => 'u',
+            'ç' => 'c',
+            _ => c,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn busca_ignora_acento_e_maiuscula() {
+        assert_eq!(sem_acento("Edição de VÍDEO às três"), "edicao de video as tres");
+    }
 
     #[test]
     fn pena_recolorida_nao_sobra_verde() {

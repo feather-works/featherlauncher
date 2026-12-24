@@ -23,6 +23,10 @@ echo "FeatherWorks Launcher $versao → $saida"
 linux() {
   cargo build --release --manifest-path "$raiz/Cargo.toml"
   local bin="$raiz/target/release/featherlauncher"
+  # A glibc mínima é a maior versão que o binário usa. Compilado numa máquina nova ela sobe
+  # (2.43 não abre no Debian 13 nem no Mint 22): o lançamento sai do job Linux, num Debian 12.
+  local glibc; glibc="$(objdump -T "$bin" | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -1 | cut -d_ -f2)"
+  echo "glibc mínima: $glibc"
 
   # .deb
   local d; d="$(mktemp -d)"
@@ -42,7 +46,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $tamanho
-Depends: libc6 (>= 2.39), libxkbcommon0, libwayland-client0 | libx11-6, libfontconfig1
+Depends: libc6 (>= $glibc), libxkbcommon0, libwayland-client0 | libx11-6, libfontconfig1
 Recommends: libvulkan1 | libgl1
 Maintainer: FeatherWorks <https://github.com/feather-works>
 Homepage: https://github.com/feather-works/featherlauncher
